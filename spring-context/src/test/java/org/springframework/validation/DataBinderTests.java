@@ -37,6 +37,7 @@ import java.util.TreeSet;
 
 import org.junit.Test;
 
+import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.beans.InvalidPropertyException;
 import org.springframework.beans.MutablePropertyValues;
 import org.springframework.beans.NotWritablePropertyException;
@@ -59,6 +60,7 @@ import org.springframework.tests.sample.beans.ITestBean;
 import org.springframework.tests.sample.beans.IndexedTestBean;
 import org.springframework.tests.sample.beans.SerializablePerson;
 import org.springframework.tests.sample.beans.TestBean;
+import org.springframework.util.AutoPopulatingList;
 import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
@@ -1862,6 +1864,58 @@ public class DataBinderTests {
 		}
 	}
 
+	@Test  // gh-37634
+	public void testAutoGrowSelfPopulatingRawListWithinDefaultLimit() {
+		for (boolean directFieldAccess : new boolean[] {false, true}) {
+			RawListForm form = new RawListForm();
+			DataBinder binder = new DataBinder(form, "form");
+			if (directFieldAccess) {
+				initDirectFieldAccessWithAutoGrowCollectionLimit(binder);
+			}
+			MutablePropertyValues mpvs = new MutablePropertyValues();
+			mpvs.add("items[255].name", "test");
+			binder.bind(mpvs);
+
+			List<?> items = form.getItems();
+			assertEquals("directFieldAccess = " + directFieldAccess, 256, items.size());
+			assertTrue("directFieldAccess = " + directFieldAccess, items.get(255) instanceof TestBean);
+			assertEquals("directFieldAccess = " + directFieldAccess, "test", ((TestBean) items.get(255)).getName());
+		}
+	}
+
+	@Test  // gh-37634
+	public void testAutoGrowSelfPopulatingRawListBeyondDefaultLimit() {
+		for (boolean directFieldAccess : new boolean[] {false, true}) {
+			RawListForm form = new RawListForm();
+			DataBinder binder = new DataBinder(form, "form");
+			if (directFieldAccess) {
+				initDirectFieldAccessWithAutoGrowCollectionLimit(binder);
+			}
+			MutablePropertyValues mpvs = new MutablePropertyValues();
+			mpvs.add("items[256].name", "test");
+
+			try {
+				binder.bind(mpvs);
+				fail("Should have thrown InvalidPropertyException (directFieldAccess = " + directFieldAccess + ")");
+			}
+			catch (InvalidPropertyException ex) {
+				// expected
+				assertTrue("directFieldAccess = " + directFieldAccess,
+						ex.getMessage().contains("Cannot get element with index 256 from List of size 0"));
+			}
+			List<?> items = form.getItems();
+			assertTrue("directFieldAccess = " + directFieldAccess, items.isEmpty());
+		}
+	}
+
+	private static void initDirectFieldAccessWithAutoGrowCollectionLimit(DataBinder binder) {
+		binder.initDirectFieldAccess();
+		// DirectFieldBindingResult does not apply the DataBinder's auto-grow limit
+		// in this version, so configure the DirectFieldAccessor explicitly.
+		((DirectFieldAccessor) binder.getPropertyAccessor()).setAutoGrowCollectionLimit(
+				binder.getAutoGrowCollectionLimit());
+	}
+
 	@Test
 	public void testNestedGrowingList() {
 		Form form = new Form();
@@ -2100,6 +2154,21 @@ public class DataBinderTests {
 
 		public Map<String, Object> getF() {
 			return f;
+		}
+	}
+
+
+	@SuppressWarnings("rawtypes")
+	private static class RawListForm {
+
+		private List items = new AutoPopulatingList<TestBean>(TestBean.class);
+
+		public List getItems() {
+			return this.items;
+		}
+
+		public void setItems(List items) {
+			this.items = items;
 		}
 	}
 
